@@ -1,0 +1,36 @@
+name: Build EŞŞYUSOS ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Build Environment
+        run: |
+          echo "EŞŞYUSOS ISO derleme hazırlığı başlıyor..."
+          sudo apt-get update
+          sudo apt-get install -y xorriso squashfs-tools genisoimage curl wget ufw
+
+      - name: Run Customization Script Test
+        run: |
+          chmod +x essekyusufos/customize.sh
+          ./essekyusufos/customize.sh
+
+      - name: Create Dummy ISO Placeholder
+        run: |
+          mkdir -p build_output
+          echo "EŞŞYUSOS v0.1 - Yusuf Abiye Özel Sürüm" > build_output/esskyusufos-v0.1.txt
+          echo "Bu dosya, GitHub Actions üzerinden otomatik ISO üretim altyapısının kurulduğunu gösterir." >> build_output/esskyusufos-v0.1.txt
+
+      - name: Upload ISO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ESSKYUSOS-ISO
+          path: build_output/

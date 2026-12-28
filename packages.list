@@ -1,0 +1,25 @@
+# EŞŞYUSOS Paket Listesi (Yusuf Abiye Özel)
+# Temel sistem ve XFCE masaüstü
+xfce4
+xfce4-goodies
+lightdm
+lightdm-gtk-greeter
+network-manager
+network-manager-gnome
+
+# Tarayıcı ve Medya
+firefox
+vlc
+
+# Yusuf abinin terminal keyfi ve araçlar
+neofetch
+fastfetch
+cmatrix
+htop
+git
+curl
+wget
+nano
+vim
+zip
+unzip
