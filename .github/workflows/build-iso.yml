@@ -1,4 +1,4 @@
-name: Build ESSYUSOS
+name: Build ESSYUSOS Real ISO
 
 on:
   workflow_dispatch:
@@ -8,24 +8,409 @@ on:
 jobs:
   build-iso:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Prepare Build Environment
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Install live-build Tools
         run: |
-          echo "ESSYUSOS derleme hazirligi basliyor..."
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y xorriso squashfs-tools genisoimage curl wget ufw
+          sudo apt-get install -y --no-install-recommends \
+            live-build debootstrap debian-archive-keyring xorriso squashfs-tools \
+            isolinux syslinux syslinux-common syslinux-efi mtools dosfstools \
+            grub-efi-amd64-bin grub-efi-amd64-signed grub-pc-bin shim-signed \
+            apt-utils ca-certificates curl wget
 
-      - name: Create Build Output
+      - name: Create live-build Configuration
         run: |
-          mkdir -p build_output
-          echo "ESSYUSOS v0.1 - Yusuf Abiye Ozel Surum" > build_output/essyususos-v0.1.txt
-          echo "Actions altyapisi calisiyor." >> build_output/essyususos-v0.1.txt
+          set -euo pipefail
+          BUILD_DIR="$GITHUB_WORKSPACE/essyusos"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$BUILD_DIR"
+          cd "$BUILD_DIR"
 
-      - name: Upload Artifact
+          lb config noauto \
+            --mode debian \
+            --distribution bookworm \
+            --architectures amd64 \
+            --binary-images iso-hybrid \
+            --archive-areas "main contrib non-free non-free-firmware" \
+            --mirror-bootstrap "http://deb.debian.org/debian" \
+            --mirror-chroot "http://deb.debian.org/debian" \
+            --mirror-chroot-security "http://deb.debian.org/debian-security" \
+            --mirror-binary "http://deb.debian.org/debian" \
+            --mirror-binary-security "http://deb.debian.org/debian-security" \
+            --updates true \
+            --security true \
+            --iso-application "ESSYUSOS" \
+            --iso-preparer "Yusuf Abi" \
+            --iso-publisher "ESSYUSOS Projesi" \
+            --iso-volume "ESSYUSOS" \
+            --linux-flavours amd64 \
+            --linux-packages "linux-image" \
+            --debian-installer false \
+            --memtest none \
+            --bootappend-live "boot=live components locales=tr_TR.UTF-8 keyboard-layouts=tr hostname=essyusos username=user user-fullname=Yusuf quiet splash"
+
+          mkdir -p config/package-lists config/hooks/normal
+
+          cat > config/package-lists/essyusos.list.chroot <<'PKG_EOF'
+          live-task-xfce
+          live-task-localisation
+          live-task-localisation-desktop
+          firefox-esr
+          vlc
+          xfce4-whiskermenu-plugin
+          xfce4-pulseaudio-plugin
+          xfce4-notifyd
+          xfce4-taskmanager
+          xfce4-screenshooter
+          xfce4-clipman-plugin
+          xfce4-terminal
+          pavucontrol
+          pulseaudio
+          pulseaudio-utils
+          alsa-utils
+          mousepad
+          ristretto
+          thunar
+          thunar-volman
+          tumbler
+          network-manager
+          network-manager-gnome
+          wpasupplicant
+          greybird-gtk-theme
+          elementary-xfce-icon-theme
+          fonts-dejavu
+          fonts-liberation
+          fonts-noto-core
+          fonts-noto-color-emoji
+          neofetch
+          cmatrix
+          htop
+          git
+          curl
+          wget
+          nano
+          vim
+          zip
+          unzip
+          ufw
+          sudo
+          locales
+          console-setup
+          keyboard-configuration
+          systemd
+          systemd-sysv
+          firmware-iwlwifi
+          firmware-realtek
+          firmware-atheros
+          firmware-brcm80211
+          firmware-misc-nonfree
+          firmware-amd-graphics
+          firmware-sof-signed
+          PKG_EOF
+
+          cat > config/hooks/normal/0100-essyusos-branding.hook.chroot <<'HOOK_EOF'
+          #!/bin/sh
+          set -e
+
+          echo "[essyusos] Ozellestirme hook'u calisiyor..."
+
+          # ---------- Dil, klavye, saat dilimi ----------
+          if [ -f /etc/locale.gen ]; then
+            sed -i 's/^# *tr_TR.UTF-8 UTF-8/tr_TR.UTF-8 UTF-8/' /etc/locale.gen || true
+          fi
+          locale-gen || true
+          echo 'LANG=tr_TR.UTF-8' > /etc/default/locale
+          ln -sf /usr/share/zoneinfo/Europe/Istanbul /etc/localtime
+          echo 'Europe/Istanbul' > /etc/timezone
+
+          cat > /etc/default/keyboard <<'EOF'
+          XKBMODEL="pc105"
+          XKBLAYOUT="tr"
+          XKBVARIANT=""
+          XKBOPTIONS=""
+          BACKSPACE="guess"
+          EOF
+
+          # ---------- Hostname ----------
+          echo 'essyusos' > /etc/hostname
+          grep -q 'essyusos' /etc/hosts 2>/dev/null || echo '127.0.1.1 essyusos' >> /etc/hosts
+
+          # ---------- Marka (os-release) ----------
+          if [ -f /etc/os-release ]; then
+            sed -i \
+              -e 's/^NAME=.*/NAME="ESSYUSOS"/' \
+              -e 's/^PRETTY_NAME=.*/PRETTY_NAME="ESSYUSOS 0.1 (Yusuf Abi Surumu)"/' \
+              -e 's/^VERSION=.*/VERSION="0.1"/' \
+              -e 's/^VERSION_ID=.*/VERSION_ID="0.1"/' \
+              /etc/os-release
+          fi
+          echo 'ESSYUSOS 0.1 "Yusuf Abi Surumu"' > /etc/essyusos-release
+
+          # ---------- Duvar kagidi (SVG) ----------
+          BG_DIR=/usr/share/backgrounds/essyusos
+          mkdir -p "$BG_DIR"
+          cat > "$BG_DIR/essyusos-default.svg" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+            <defs>
+              <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#0b1f3a"/>
+                <stop offset="0.55" stop-color="#123a6b"/>
+                <stop offset="1" stop-color="#1e6fb8"/>
+              </linearGradient>
+              <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#ff7a18"/>
+                <stop offset="1" stop-color="#ffb347"/>
+              </linearGradient>
+            </defs>
+            <rect width="1920" height="1080" fill="url(#bg)"/>
+            <rect x="0" y="0" width="1920" height="10" fill="url(#accent)"/>
+            <g transform="translate(960,470)" text-anchor="middle">
+              <text x="0" y="0" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="190" font-weight="bold" fill="#ffffff" letter-spacing="8">E&#350;&#350;YUSOS</text>
+              <text x="0" y="95" font-family="DejaVu Sans, Liberation Sans, sans-serif" font-size="42" fill="#bcd6f0" letter-spacing="4">Yusuf Abi S&#252;r&#252;m&#252; &#183; v0.1</text>
+            </g>
+            <rect x="760" y="640" width="400" height="8" rx="4" fill="url(#accent)"/>
+            <g opacity="0.10">
+              <rect x="1380" y="760" width="110" height="110" fill="#ffffff"/>
+              <rect x="1505" y="760" width="110" height="110" fill="#ff7a18"/>
+              <rect x="1630" y="760" width="110" height="110" fill="#ffffff"/>
+              <rect x="1380" y="885" width="110" height="110" fill="#ffffff"/>
+              <rect x="1505" y="885" width="110" height="110" fill="#ffffff"/>
+              <rect x="1630" y="885" width="110" height="110" fill="#ff7a18"/>
+            </g>
+          </svg>
+          EOF
+
+          # ---------- XFCE ayarlari (skel) ----------
+          SKEL_XFCE=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+          mkdir -p "$SKEL_XFCE"
+
+          {
+            echo '<?xml version="1.0" encoding="UTF-8"?>'
+            echo '<channel name="xfce4-desktop" version="1.0">'
+            echo '  <property name="backdrop" type="empty">'
+            echo '    <property name="screen0" type="empty">'
+            for m in monitor0 monitor1 monitorVGA-1 monitorVGA-2 monitorHDMI-1 monitorHDMI-2 monitorDP-1 monitorDP-2 monitorDVI-I-1 monitorDVI-D-1 monitoreDP-1 monitorLVDS-1 monitorVirtual-1 monitorVirtual0 monitorVirtual1 monitorQXL-1; do
+              echo "      <property name=\"$m\" type=\"empty\">"
+              for w in workspace0 workspace1 workspace2 workspace3; do
+                echo "        <property name=\"$w\" type=\"empty\">"
+                echo "          <property name=\"last-image\" type=\"string\" value=\"$BG_DIR/essyusos-default.svg\"/>"
+                echo '          <property name="image-style" type="int" value="5"/>'
+                echo '        </property>'
+              done
+              echo '      </property>'
+            done
+            echo '    </property>'
+            echo '  </property>'
+            echo '</channel>'
+          } > "$SKEL_XFCE/xfce4-desktop.xml"
+
+          cat > "$SKEL_XFCE/xfce4-panel.xml" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfce4-panel" version="1.0">
+            <property name="configver" type="int" value="2"/>
+            <property name="panels" type="array">
+              <value type="int" value="1"/>
+              <property name="panel-1" type="empty">
+                <property name="mode" type="uint" value="0"/>
+                <property name="position" type="string" value="p=6;x=0;y=0"/>
+                <property name="length" type="uint" value="100"/>
+                <property name="position-locked" type="bool" value="true"/>
+                <property name="size" type="uint" value="40"/>
+                <property name="icon-size" type="uint" value="24"/>
+                <property name="enter-opacity" type="uint" value="100"/>
+                <property name="leave-opacity" type="uint" value="100"/>
+                <property name="plugin-ids" type="array">
+                  <value type="int" value="1"/>
+                  <value type="int" value="2"/>
+                  <value type="int" value="3"/>
+                  <value type="int" value="4"/>
+                  <value type="int" value="5"/>
+                  <value type="int" value="6"/>
+                  <value type="int" value="7"/>
+                  <value type="int" value="8"/>
+                  <value type="int" value="9"/>
+                  <value type="int" value="10"/>
+                </property>
+              </property>
+            </property>
+            <property name="plugins" type="empty">
+              <property name="plugin-1" type="string" value="whiskermenu">
+                <property name="button-title" type="string" value="Baslat"/>
+                <property name="button-icon" type="string" value="start-here"/>
+              </property>
+              <property name="plugin-2" type="string" value="launcher">
+                <property name="items" type="array">
+                  <value type="string" value="firefox-esr.desktop"/>
+                </property>
+              </property>
+              <property name="plugin-3" type="string" value="launcher">
+                <property name="items" type="array">
+                  <value type="string" value="thunar.desktop"/>
+                </property>
+              </property>
+              <property name="plugin-4" type="string" value="launcher">
+                <property name="items" type="array">
+                  <value type="string" value="xfce4-terminal.desktop"/>
+                </property>
+              </property>
+              <property name="plugin-5" type="string" value="tasklist">
+                <property name="grouping" type="uint" value="1"/>
+              </property>
+              <property name="plugin-6" type="string" value="separator">
+                <property name="expand" type="bool" value="true"/>
+                <property name="style" type="uint" value="0"/>
+              </property>
+              <property name="plugin-7" type="string" value="systray">
+                <property name="icon-size" type="uint" value="22"/>
+              </property>
+              <property name="plugin-8" type="string" value="pulseaudio">
+                <property name="enable-keyboard-shortcuts" type="bool" value="true"/>
+              </property>
+              <property name="plugin-9" type="string" value="clock">
+                <property name="mode" type="uint" value="2"/>
+                <property name="digital-format" type="string" value="%H:%M"/>
+              </property>
+              <property name="plugin-10" type="string" value="showdesktop"/>
+            </property>
+          </channel>
+          EOF
+
+          cat > "$SKEL_XFCE/xsettings.xml" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xsettings" version="1.0">
+            <property name="Net" type="empty">
+              <property name="ThemeName" type="string" value="Greybird"/>
+              <property name="IconThemeName" type="string" value="elementary-xfce"/>
+            </property>
+            <property name="Xft" type="empty">
+              <property name="DPI" type="int" value="-1"/>
+              <property name="Antialias" type="int" value="1"/>
+              <property name="HintStyle" type="int" value="1"/>
+              <property name="RGBA" type="int" value="1"/>
+            </property>
+          </channel>
+          EOF
+
+          cat > "$SKEL_XFCE/xfwm4.xml" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <channel name="xfwm4" version="1.0">
+            <property name="general" type="empty">
+              <property name="theme" type="string" value="Greybird"/>
+              <property name="workspace_count" type="int" value="1"/>
+              <property name="use_compositing" type="bool" value="true"/>
+            </property>
+          </channel>
+          EOF
+
+          # ---------- LightDM giris ekrani ----------
+          mkdir -p /etc/lightdm
+          cat > /etc/lightdm/lightdm-gtk-greeter.conf <<'EOF'
+          [greeter]
+          background=/usr/share/backgrounds/essyusos/essyusos-default.svg
+          theme-name=Greybird
+          icon-theme-name=elementary-xfce
+          font-name=Noto Sans 11
+          xft-antialias=true
+          xft-hintstyle=hintfull
+          EOF
+
+          # ---------- Neofetch ASCII logosu ----------
+          mkdir -p /usr/share/neofetch/ascii/distro
+          cat > /usr/share/neofetch/ascii/distro/essyusos <<'EOF'
+           _____  ____   ____ __   __ _   _  ____    ___    ____  
+          | ____|/ ___| / ___|\ \ / /| | | |/ ___| / _ \ / ___| 
+          |  _|  \___ \ \___ \  \ V / | | | |\___ \ | | | |\___ \ 
+          | |___  ___) | ___) |  | |  | |_| | ___) || |_| | ___) |
+          |_____||____/ |____/   |_|   \___/ |____/  \___/ |____/ 
+          EOF
+          cp /usr/share/neofetch/ascii/distro/essyusos /usr/share/neofetch/ascii/distro/essyusos.txt || true
+
+          # ---------- Terminal karsilamasi ----------
+          cat >> /etc/skel/.bashrc <<'EOF'
+
+          # ---- ESSYUSOS karsilama ----
+          if [ -t 1 ] && [ "$SHLVL" = "1" ] && [ -z "$ESSYUSOS_WELCOMED" ]; then
+            export ESSYUSOS_WELCOMED=1
+            clear
+            echo ""
+            if command -v neofetch >/dev/null 2>&1; then
+              neofetch --ascii_distro essyusos --color_blocks off 2>/dev/null || true
+            else
+              echo "  ESSYUSOS 0.1 - Yusuf Abi Surumu"
+            fi
+            echo ""
+          fi
+          EOF
+
+          # ---------- Guvenlik ----------
+          if [ -f /etc/ufw/ufw.conf ]; then
+            sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf || true
+          fi
+          if [ -f /etc/default/ufw ]; then
+            sed -i 's/^DEFAULT_INPUT_POLICY=.*/DEFAULT_INPUT_POLICY="DROP"/' /etc/default/ufw || true
+          fi
+          systemctl enable ufw.service >/dev/null 2>&1 || true
+          apt-get purge -y popularity-contest >/dev/null 2>&1 || true
+          apt-get autoremove -y >/dev/null 2>&1 || true
+
+          echo "[essyusos] Ozellestirme tamamlandi."
+          HOOK_EOF
+
+          chmod +x config/hooks/normal/0100-essyusos-branding.hook.chroot
+          echo "Yapilandirma hazir."
+
+      - name: Build ISO
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/essyusos"
+          sudo lb build 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          ls -lh
+          if [ ! -f live-image-amd64.hybrid.iso ]; then
+            echo "HATA: ISO olusmadi!"
+            tail -n 120 "$GITHUB_WORKSPACE/build.log"
+            exit 1
+          fi
+
+      - name: Collect Artifacts
+        run: |
+          set -euo pipefail
+          ls -lh essyusos/live-image-amd64.hybrid.iso
+          cp essyusos/live-image-amd64.hybrid.iso Essyusos-0.1-amd64.iso
+          sha256sum Essyusos-0.1-amd64.iso > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload ISO
         uses: actions/upload-artifact@v4
         with:
-          name: ESSYUSOS-OUTPUT
-          path: build_output/
+          name: ESSYUSOS-ISO
+          path: |
+            Essyusos-0.1-amd64.iso
+            SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Upload Build Log On Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
+        
