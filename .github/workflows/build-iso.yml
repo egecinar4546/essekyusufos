@@ -25,29 +25,33 @@ jobs:
           docker-images: true
           swap-storage: true
 
-      - name: Install live-build Tools
+      - name: Write Build Script
         run: |
+          cat > "$RUNNER_TEMP/essyusos-build.sh" <<'INNER_SCRIPT_EOF'
+          #!/bin/bash
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+
+          export DEBIAN_FRONTEND=noninteractive
+
+          echo "=== [1/5] Derleme araclari kuruluyor ==="
+          apt-get update
+          apt-get install -y --no-install-recommends \
             live-build debootstrap debian-archive-keyring xorriso squashfs-tools \
             isolinux syslinux syslinux-common syslinux-efi mtools dosfstools \
             grub-efi-amd64-bin grub-efi-amd64-signed grub-pc-bin shim-signed \
-            apt-utils ca-certificates curl wget
+            apt-utils ca-certificates
 
-      - name: Create live-build Configuration
-        run: |
-          set -euo pipefail
-          BUILD_DIR="$GITHUB_WORKSPACE/essyusos"
+          BUILD_DIR=/build/essyusos
           rm -rf "$BUILD_DIR"
           mkdir -p "$BUILD_DIR"
           cd "$BUILD_DIR"
 
+          echo "=== [2/5] live-build yapilandirmasi olusturuluyor ==="
           lb config noauto \
             --mode debian \
             --distribution bookworm \
             --architectures amd64 \
-            --binary-images iso-hybrid \
+            --binary-image iso-hybrid \
             --archive-areas "main contrib non-free non-free-firmware" \
             --mirror-bootstrap "http://deb.debian.org/debian" \
             --mirror-chroot "http://deb.debian.org/debian" \
@@ -62,18 +66,28 @@ jobs:
             --iso-volume "ESSYUSOS" \
             --linux-flavours amd64 \
             --linux-packages "linux-image" \
-            --debian-installer false \
+            --debian-installer none \
             --memtest none \
             --bootappend-live "boot=live components locales=tr_TR.UTF-8 keyboard-layouts=tr hostname=essyusos username=user user-fullname=Yusuf quiet splash"
 
           mkdir -p config/package-lists config/hooks/normal
 
+          echo "=== [3/5] Paket listesi ve ozelestirme dosyalari yaziliyor ==="
           cat > config/package-lists/essyusos.list.chroot <<'PKG_EOF'
           live-task-xfce
           live-task-localisation
           live-task-localisation-desktop
           firefox-esr
           vlc
+          calamares
+          calamares-settings-debian
+          grub-efi-amd64
+          grub-efi-amd64-bin
+          grub-pc-bin
+          grub-common
+          efibootmgr
+          os-prober
+          squashfs-tools
           xfce4-whiskermenu-plugin
           xfce4-pulseaudio-plugin
           xfce4-notifyd
@@ -360,6 +374,22 @@ jobs:
           fi
           EOF
 
+          # ---------- Calamares kurulum sihirbazi markasi ----------
+          if [ -d /etc/calamares/branding/debian ]; then
+            cp -r /etc/calamares/branding/debian /etc/calamares/branding/essyusos
+            sed -i \
+              -e 's/^componentName:.*/componentName: essyusos/' \
+              -e 's/^\(\s*productName:\).*/\1 "ESSYUSOS 0.1"/' \
+              -e 's/^\(\s*shortProductName:\).*/\1 "ESSYUSOS"/' \
+              -e 's/^\(\s*version:\).*/\1 "0.1"/' \
+              -e 's/^\(\s*shortVersion:\).*/\1 "0.1"/' \
+              -e 's/^\(\s*versionedName:\).*/\1 "ESSYUSOS 0.1"/' \
+              -e 's/^\(\s*shortVersionedName:\).*/\1 "ESSYUSOS 0.1"/' \
+              -e 's/^\(\s*bootloaderEntryName:\).*/\1 "ESSYUSOS"/' \
+              /etc/calamares/branding/essyusos/branding.desc || true
+            sed -i 's/^branding:.*/branding: essyusos/' /etc/calamares/settings.conf || true
+          fi
+
           # ---------- Guvenlik ----------
           if [ -f /etc/ufw/ufw.conf ]; then
             sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf || true
@@ -375,19 +405,29 @@ jobs:
           HOOK_EOF
 
           chmod +x config/hooks/normal/0100-essyusos-branding.hook.chroot
-          echo "Yapilandirma hazir."
 
-      - name: Build ISO
-        run: |
-          set -euo pipefail
-          cd "$GITHUB_WORKSPACE/essyusos"
-          sudo lb build 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          echo "=== [4/5] ISO derleniyor (bu 20-40 dakika surebilir) ==="
+          lb build 2>&1 | tee /build/build.log
+
+          echo "=== [5/5] Sonuc kontrol ediliyor ==="
           ls -lh
           if [ ! -f live-image-amd64.hybrid.iso ]; then
             echo "HATA: ISO olusmadi!"
-            tail -n 120 "$GITHUB_WORKSPACE/build.log"
+            tail -n 120 /build/build.log
             exit 1
           fi
+          INNER_SCRIPT_EOF
+          chmod +x "$RUNNER_TEMP/essyusos-build.sh"
+
+      - name: Build ISO in Debian Bookworm Container
+        run: |
+          set -euo pipefail
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/build" \
+            -v "$RUNNER_TEMP/essyusos-build.sh:/essyusos-build.sh:ro" \
+            -w /build \
+            -e DEBIAN_FRONTEND=noninteractive \
+            debian:bookworm bash /essyusos-build.sh
 
       - name: Collect Artifacts
         run: |
@@ -413,4 +453,3 @@ jobs:
           name: build-log
           path: build.log
           retention-days: 7
-        
