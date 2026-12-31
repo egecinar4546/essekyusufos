@@ -1,0 +1,69 @@
+name: Publish ESSYUSOS Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Free Disk Space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Download Latest ISO Artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          RUN_ID=$(gh run list --workflow build-iso.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "En son basarili derleme: $RUN_ID"
+          mkdir -p dist
+          gh run download "$RUN_ID" -n ESSYUSOS-ISO -D dist
+          ls -lh dist
+          test -f dist/Essyusos-0.1-amd64.iso
+
+      - name: Split ISO Into Parts Under 2GB
+        run: |
+          set -euo pipefail
+          cd dist
+          split -b 1500M --numeric-suffixes=1 --suffix-length=2 Essyusos-0.1-amd64.iso Essyusos-0.1-amd64.iso.part
+          cat > BIRLESTIR.bat <<'BAT_EOF'
+          @echo off
+          echo ESSYUSOS ISO parcalari birlestiriliyor...
+          copy /b Essyusos-0.1-amd64.iso.part01 + Essyusos-0.1-amd64.iso.part02 Essyusos-0.1-amd64.iso
+          echo Bitti! Essyusos-0.1-amd64.iso olustu.
+          pause
+          BAT_EOF
+          ls -lh
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if gh release view v0.1 >/dev/null 2>&1; then
+            gh release upload v0.1 dist/* --clobber
+          else
+            gh release create v0.1 dist/* \
+              --title "ESSYUSOS v0.1 - Yusuf Abi Surumu" \
+              --notes "ESSYUSOS 0.1 canli ISO (Debian 12 + XFCE + Calamares kurulum sihirbazi). Indirmek icin Essyusos-0.1-amd64.iso.part01 ve Essyusos-0.1-amd64.iso.part02 dosyalarini ayni klasore indir, BIRLESTIR.bat dosyasina cift tikla; Essyusos-0.1-amd64.iso olusur."
+          fi
+          gh release view v0.1 --json url --jq '.url'
